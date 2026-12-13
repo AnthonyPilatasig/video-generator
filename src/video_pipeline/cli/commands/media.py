@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from video_pipeline.audio.beats import analyze_audio_rhythm, save_beat_analysis
+from video_pipeline.audio.local_tts import synthesize_local_tts
 from video_pipeline.audio.mix import mix_from_manifest
 from video_pipeline.audio.sfx import (
     MUSIC_GENERATORS,
@@ -192,6 +193,29 @@ def handle_mix(args: argparse.Namespace) -> None:
     )
 
 
+def handle_local_tts(args: argparse.Namespace) -> None:
+    if args.script_file:
+        text = Path(args.script_file).read_text(encoding="utf-8")
+    elif args.text:
+        text = args.text
+    else:
+        raise ValueError("Debes indicar texto directo o --script <archivo.txt>.")
+
+    res = synthesize_local_tts(
+        text,
+        Path(args.output),
+        piper_model=args.model,
+        sapi_voice=args.sapi_voice,
+        max_chars_per_chunk=args.max_chars,
+    )
+    if getattr(args, "global_json", False):
+        print(json.dumps({"ok": True, **res.to_dict()}, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(
+            f"[LocalTTS] {res.backend} ({res.voice}, {res.chunks_count} bloque(s)) -> {res.output_path}"
+        )
+
+
 def handle_analyze(args: argparse.Namespace) -> None:
     result = analyze_reference_media(
         args.input,
@@ -317,3 +341,28 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         "--skip-sheet", action="store_true", help="Omitir generación de contact_sheet.jpg"
     )
     p_an.set_defaults(_handler=handle_analyze)
+
+    p_ltts = subparsers.add_parser(
+        "local-tts",
+        help="Generar locución WAV 48kHz totalmente local y gratuita (Piper TTS o Windows SAPI)",
+    )
+    p_ltts.add_argument("text", nargs="?", default=None, help="Texto a sintetizar")
+    p_ltts.add_argument(
+        "--script",
+        dest="script_file",
+        help="Archivo .txt con guion largo para sintetizar por bloques",
+    )
+    p_ltts.add_argument("-o", "--output", required=True, help="Ruta del WAV de salida")
+    p_ltts.add_argument("--model", help="Ruta opcional al modelo .onnx de Piper TTS")
+    p_ltts.add_argument(
+        "--sapi-voice",
+        default="Microsoft Helena Desktop",
+        help="Voz Windows SAPI fallback (defecto: Microsoft Helena Desktop)",
+    )
+    p_ltts.add_argument(
+        "--max-chars",
+        type=int,
+        default=1200,
+        help="Máximo de caracteres por bloque de síntesis (defecto: 1200)",
+    )
+    p_ltts.set_defaults(_handler=handle_local_tts)

@@ -11,6 +11,7 @@ from video_pipeline.design.facade import parse_set_overrides
 from video_pipeline.domain.history import record_history_event
 from video_pipeline.domain.paths import infer_workspace_root_from_project
 from video_pipeline.domain.runtime import REPO_ROOT, resolve_project_dir
+from video_pipeline.pipeline.chapters import render_project_by_chapters
 from video_pipeline.pipeline.orchestrator import resolve_pnpm, run_command
 from video_pipeline.pipeline.scaffold import AVAILABLE_TEMPLATES, create_project
 from video_pipeline.scenes.preflight import run_composition_preflight
@@ -112,6 +113,14 @@ def handle_render(args: argparse.Namespace) -> None:
     out = (
         str(Path(args.output).resolve()) if args.output else str(p_dir / f"video_{p_dir.name}.mp4")
     )
+    temp_dir = getattr(args, "temp_dir", None)
+    if temp_dir:
+        import os
+
+        t_path = Path(temp_dir).resolve()
+        t_path.mkdir(parents=True, exist_ok=True)
+        os.environ["TEMP"] = str(t_path)
+        os.environ["TMP"] = str(t_path)
     run_command(
         [resolve_pnpm(), "exec", "hyperframes", "render", str(p_dir), "-o", out],
         cwd=REPO_ROOT,
@@ -146,6 +155,28 @@ def handle_render(args: argparse.Namespace) -> None:
     )
 
 
+def handle_render_chapters(args: argparse.Namespace) -> None:
+    p_dir = resolve_project_dir(args.project).resolve()
+    if not p_dir.is_dir():
+        raise FileNotFoundError(f"El directorio del proyecto '{p_dir}' no existe.")
+    res = render_project_by_chapters(
+        p_dir,
+        chunk_duration=args.chunk_duration,
+        output_path=Path(args.output).resolve() if args.output else None,
+        temp_dir=Path(args.temp_dir).resolve() if args.temp_dir else None,
+        encoder=args.encoder,
+        resume=not args.no_resume,
+        force=args.force,
+    )
+    if getattr(args, "global_json", False):
+        print(json.dumps({"ok": True, **res.to_dict()}, ensure_ascii=False, separators=(",", ":")))
+    else:
+        print(
+            f"[Chapters] Video final ({res.total_duration:.1f}s, {res.chapter_count} capítulos, "
+            f"renderizados={res.rendered_chapters}, caché={res.cached_chapters}, codec={res.codec}) -> {res.output_path}"
+        )
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     p_sc = subparsers.add_parser("scaffold", help="Crear nuevo proyecto desde plantilla")
     register_scaffold_arguments(p_sc)
@@ -170,4 +201,40 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p_rnd = subparsers.add_parser("render", help="Renderizar proyecto a MP4")
     p_rnd.add_argument("project", help="Ruta o nombre del proyecto")
     p_rnd.add_argument("-o", "--output", help="Ruta del video MP4 de salida")
+    p_rnd.add_argument(
+        "--temp-dir",
+        help="Directorio temporal para caché de fotogramas (ej. en E:\\ para evitar llenar C:)",
+    )
     p_rnd.set_defaults(_handler=handle_render)
+
+    p_ch = subparsers.add_parser(
+        "render-chapters",
+        help="Renderizar videos largos (hasta 20+ min) por capítulos con caché reanudable y NVENC",
+    )
+    p_ch.add_argument("project", help="Ruta o nombre del proyecto")
+    p_ch.add_argument("-o", "--output", help="Ruta del video MP4 maestro de salida")
+    p_ch.add_argument(
+        "--chunk-duration",
+        type=float,
+        default=120.0,
+        help="Duración máxima objetivo por capítulo en segundos (defecto: 120s)",
+    )
+    p_ch.add_argument(
+        "--temp-dir",
+        help="Directorio temporal para frames por capítulo (defecto: <proyecto>/.tmp_render)",
+    )
+    p_ch.add_argument(
+        "--encoder",
+        default="auto",
+        choices=["auto", "h264_nvenc", "hevc_nvenc", "libx264"],
+        help="Codificador para concatenación si requiere re-encode (defecto: auto/NVENC)",
+    )
+    p_ch.add_argument(
+        "--no-resume",
+        action="store_true",
+        help="No reutilizar capítulos ya renderizados en _chapters/",
+    )
+    p_ch.add_argument(
+        "-f", "--force", action="store_true", help="Forzar re-render de todos los capítulos"
+    )
+    p_ch.set_defaults(_handler=handle_render_chapters)

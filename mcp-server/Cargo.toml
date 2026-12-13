@@ -1,0 +1,9 @@
+[package]
+name = "video-pipeline-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight stdio MCP server orchestrating video-pipeline workers (chapters, NVENC, Blender EEVEE, local TTS)"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
